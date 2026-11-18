@@ -107,18 +107,16 @@ env:
 {{- end }}
 {{- range $key, $value := $service.env }}
   - name: {{ $key }}
+{{- if kindIs "map" $value }}
+    {{- include "herokucito-app.envFromDependency" (dict "root" $root "service" $service "envName" $key "value" $value) | nindent 4 }}
+{{- else }}
     value: {{ $value | quote }}
+{{- end }}
 {{- end }}
 {{- /* Add dependency env vars */ -}}
 {{- range $depName := $service.dependencies }}
 {{- $dep := index $root.Values.dependencies $depName }}
 {{- if eq $dep.type "postgres" }}
-  # FIXME: this a temporary hack for banana-split
-  - name: BANANASPLIT_DATABASE_URL
-    valueFrom:
-      secretKeyRef:
-        name: {{ $appName }}-{{ $depName }}-app
-        key: uri
   - name: DATABASE_URL
     valueFrom:
       secretKeyRef:
@@ -157,6 +155,49 @@ envFrom:
   - secretRef:
       name: {{ . | quote }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Resolve a user env var that references a dependency, e.g.
+  env:
+    MY_DB_URL:
+      fromDependency: db.uri
+Validates that the dependency exists, is listed in the service's
+dependencies and that the key is supported for its type.
+Usage: {{ include "herokucito-app.envFromDependency" (dict "root" $root "service" $service "envName" "MY_DB_URL" "value" (dict "fromDependency" "db.uri")) }}
+*/}}
+{{- define "herokucito-app.envFromDependency" -}}
+{{- $envName := .envName }}
+{{- $ref := .value.fromDependency | required (printf "env %s: only `fromDependency` is supported for non-string env values" $envName) }}
+{{- $extra := omit .value "fromDependency" }}
+{{- if $extra }}
+{{- fail (printf "env %s: unknown fields %s, only `fromDependency` is supported" $envName (keys $extra | sortAlpha | join ", ")) }}
+{{- end }}
+{{- $parts := splitList "." (toString $ref) }}
+{{- if ne (len $parts) 2 }}
+{{- fail (printf "env %s: fromDependency must be `<dependency>.<key>`, got %q" $envName $ref) }}
+{{- end }}
+{{- $depName := index $parts 0 }}
+{{- $depKey := index $parts 1 }}
+{{- $dep := index (.root.Values.dependencies | default dict) $depName }}
+{{- if not $dep }}
+{{- fail (printf "env %s: dependency %q is not declared" $envName $depName) }}
+{{- end }}
+{{- if not (has $depName (.service.dependencies | default list)) }}
+{{- fail (printf "env %s: dependency %q must be listed in the service's dependencies" $envName $depName) }}
+{{- end }}
+{{- if eq $dep.type "postgres" }}
+{{- $allowed := list "uri" "jdbc-uri" "host" "port" "dbname" "user" "username" "password" }}
+{{- if not (has $depKey $allowed) }}
+{{- fail (printf "env %s: unknown key %q for postgres dependency %q, allowed: %s" $envName $depKey $depName (join ", " $allowed)) }}
+{{- end }}
+valueFrom:
+  secretKeyRef:
+    name: {{ include "herokucito-app.fullname" .root }}-{{ $depName }}-app
+    key: {{ $depKey }}
+{{- else }}
+{{- fail (printf "env %s: dependency %q of type %q does not support fromDependency" $envName $depName $dep.type) }}
 {{- end }}
 {{- end }}
 

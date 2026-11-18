@@ -73,3 +73,82 @@ tests:
       - equal:
           path: spec.template.metadata.labels["app.kubernetes.io/version"]
           value: v1.2.3-build-x-sha256-0123456789abcdef0123456789abcdef01234567
+
+  - it: resolves env from dependency
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          dependencies: [somedb]
+          env:
+            LOG_LEVEL: info
+            MY_DATABASE_URL:
+              fromDependency: somedb.uri
+      dependencies:
+        somedb:
+          type: postgres
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MY_DATABASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: RELEASE-NAME-somedb-app
+                key: uri
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOG_LEVEL
+            value: info
+
+  - it: fails when env references an undeclared dependency
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          env:
+            MY_DATABASE_URL:
+              fromDependency: nope.uri
+    asserts:
+      - failedTemplate:
+          errorMessage: 'env MY_DATABASE_URL: dependency "nope" is not declared'
+
+  - it: fails when env references a dependency not used by the service
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          env:
+            MY_DATABASE_URL:
+              fromDependency: somedb.uri
+      dependencies:
+        somedb:
+          type: postgres
+    asserts:
+      - failedTemplate:
+          errorMessage: "env MY_DATABASE_URL: dependency \"somedb\" must be listed in the service's dependencies"
+
+  - it: fails when env references an unknown postgres key
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          dependencies: [somedb]
+          env:
+            MY_DATABASE_URL:
+              fromDependency: somedb.url
+      dependencies:
+        somedb:
+          type: postgres
+    asserts:
+      - failedTemplate:
+          errorMessage: 'env MY_DATABASE_URL: unknown key "url" for postgres dependency "somedb", allowed: uri, jdbc-uri, host, port, dbname, user, username, password'
