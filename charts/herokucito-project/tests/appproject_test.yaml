@@ -1,0 +1,12 @@
+suite: appproject
+templates:
+  - templates/appproject.yaml
+set:
+  platformKey: testkey
+
+tests:
+  - it: is synced before the ApplicationSets that reference it
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "-10"
