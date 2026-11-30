@@ -13,6 +13,72 @@ tests:
     asserts:
       - matchSnapshot: {}
 
+  - it: uses platform nonProduction storageClass and can disable walStorage
+    set:
+      dependencies:
+        db:
+          type: postgres
+          size: small
+      platform:
+        test:
+          postgres:
+            nonProduction:
+              storageClass: hyperdisk-balanced
+              walStorage:
+                enabled: false
+    asserts:
+      - equal:
+          path: spec.storage.storageClass
+          value: hyperdisk-balanced
+      - notExists:
+          path: spec.walStorage
+
+  - it: uses platform nonProduction walStorage settings
+    set:
+      dependencies:
+        db:
+          type: postgres
+          size: small
+      platform:
+        test:
+          postgres:
+            nonProduction:
+              walStorage:
+                size: 1Gi
+                storageClass: fast
+    asserts:
+      - equal:
+          path: spec.storage.storageClass
+          value: juicefs-cheap-shared
+      - equal:
+          path: spec.walStorage
+          value:
+            size: 1Gi
+            storageClass: fast
+
+  - it: ignores nonProduction storage in production mode
+    set:
+      production: true
+      dependencies:
+        db:
+          type: postgres
+          size: small
+      platform:
+        test:
+          postgres:
+            nonProduction:
+              storageClass: hyperdisk-balanced
+            backup:
+              sidecarResources:
+                requests:
+                  cpu: 10m
+    documentIndex: 0
+    asserts:
+      - notExists:
+          path: spec.storage.storageClass
+      - notExists:
+          path: spec.walStorage
+
   - it: renders postgres in production mode
     set:
       production: true

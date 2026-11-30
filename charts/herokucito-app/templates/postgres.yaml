@@ -11,6 +11,9 @@
 {{- $ha := $production }}
 {{- $failsafe := $production }}
 {{- $backups := $production }}
+{{- $nonProd := $pgPlatform.nonProduction | default dict }}
+{{- $nonProdWal := $nonProd.walStorage | default dict }}
+{{- $nonProdWalEnabled := ternary $nonProdWal.enabled true (hasKey $nonProdWal "enabled") }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
@@ -42,12 +45,12 @@ spec:
     {{- $storageSize := index $pgPlatform.sizePresets $sizePreset }}
     size: {{ $storageSize | quote }}
     {{- if not $production }}
-    storageClass: juicefs-cheap-shared
+    storageClass: {{ $nonProd.storageClass | default "juicefs-cheap-shared" }}
     {{- end }}
-  {{- if not $production }}
+  {{- if and (not $production) $nonProdWalEnabled }}
   walStorage:
-    size: 2Gi
-    storageClass: local-path
+    size: {{ $nonProdWal.size | default "2Gi" }}
+    storageClass: {{ $nonProdWal.storageClass | default "local-path" }}
   {{- end }}
   resources:
     {{- $resources := index $pgPlatform.resourcePresets $sizePreset }}
