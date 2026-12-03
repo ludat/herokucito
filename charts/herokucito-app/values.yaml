@@ -20,6 +20,12 @@ services: {}
 #     routes:
 #       - host: myapp.example.com
 #         path: /api
+#       - host: old.example.com   # redirects to https://myapp.example.com<same path>
+#         redirect:
+#           host: myapp.example.com
+#       - host: promo.example.com # redirects everything to exactly this URL
+#         redirect:
+#           target: https://myapp.example.com/promo
 
 dependencies: {}
 # dependencies:

@@ -239,3 +239,27 @@ Usage: {{ include "herokucito-app.substituteVars" (dict "root" . "value" "myvalu
 {{- end }}
 {{- $result }}
 {{- end }}
+
+{{/*
+Redirect URL for a route, as used by nginx's temporal-redirect annotation.
+- redirect.host:   only swap the host (https), keep the original path and query
+- redirect.target: send everything to that exact URL (original path is dropped)
+Usage: include "herokucito-app.redirect" (dict "root" $ "redirect" $route.redirect "ctx" "services.x.routes")
+*/}}
+{{- define "herokucito-app.redirect" -}}
+{{- $r := .redirect -}}
+{{- if and $r.host $r.target -}}
+{{- fail (printf "%s: redirect takes either host or target, not both" .ctx) -}}
+{{- else if $r.host -}}
+https://{{ include "herokucito-app.substituteVars" (dict "root" .root "value" $r.host) }}$request_uri
+{{- else if $r.target -}}
+{{- $target := include "herokucito-app.substituteVars" (dict "root" .root "value" $r.target) -}}
+{{- $u := urlParse $target -}}
+{{- if not (and (has $u.scheme (list "http" "https")) $u.host) -}}
+{{- fail (printf "%s: redirect.target must be an absolute http(s) URL, got %q" .ctx $r.target) -}}
+{{- end -}}
+{{- $target -}}
+{{- else -}}
+{{- fail (printf "%s: redirect needs either host or target" .ctx) -}}
+{{- end -}}
+{{- end -}}
