@@ -2,23 +2,8 @@ suite: gateway
 templates:
   - templates/gateway.yaml
 tests:
-  - it: renders nothing unless the platform enables it
-    set:
-      services:
-        backend:
-          image:
-            repository: myregistry/backend
-            tag: v1.0.0
-          port: 8080
-          routes:
-            - host: myapp.example.com
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: renders a ListenerSet and an HTTPRoute per host
     set:
-      platform.x.gateway.enabled: true
       services:
         backend:
           image:
@@ -34,7 +19,6 @@ tests:
   - it: attaches to a custom parent Gateway
     set:
       platform.x.gateway:
-        enabled: true
         parentRef:
           name: other
           namespace: other-system
@@ -58,7 +42,6 @@ tests:
 
   - it: redirects a host keeping the path
     set:
-      platform.x.gateway.enabled: true
       services:
         backend:
           image:
@@ -97,7 +80,6 @@ tests:
 
   - it: redirects everything to an exact target
     set:
-      platform.x.gateway.enabled: true
       services:
         backend:
           image:
@@ -125,7 +107,6 @@ tests:
 
   - it: substitutes vars in redirect hosts
     set:
-      platform.x.gateway.enabled: true
       vars:
         branch_slug: feature-otlp
       services:
@@ -145,3 +126,104 @@ tests:
       - equal:
           path: spec.rules[0].filters[0].requestRedirect.hostname
           value: feature-otlp.example.com
+
+  - it: asks cert-manager for a certificate through the parent Gateway
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          port: 8080
+          routes:
+            - host: myapp.example.com
+    documentSelector:
+      path: kind
+      value: ListenerSet
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            cert-manager.io/cluster-issuer: letsencrypt-prod
+            acme.cert-manager.io/http01-parentreffallback: "true"
+      - equal:
+          path: spec.listeners[0].tls.certificateRefs[0].name
+          value: RELEASE-NAME-myapp-example-com-tls
+
+  - it: substitutes vars in hosts
+    set:
+      vars:
+        branch_slug: feature-otlp
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          port: 8080
+          routes:
+            - host: $(branch_slug).example.com
+    documentSelector:
+      path: kind
+      value: ListenerSet
+    asserts:
+      - equal:
+          path: spec.listeners[0].hostname
+          value: feature-otlp.example.com
+
+  - it: allows a host to mix redirects and normal routes
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          port: 8080
+          routes:
+            - host: viejo.com
+              path: /api
+            - host: viejo.com
+              path: /
+              redirect:
+                host: nuevo.com
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    asserts:
+      - exists:
+          path: spec.rules[0].backendRefs
+      - equal:
+          path: spec.rules[1].filters[0].requestRedirect.hostname
+          value: nuevo.com
+
+  - it: fails when both host and target are set
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          port: 8080
+          routes:
+            - host: viejo.com
+              redirect:
+                host: nuevo.com
+                target: https://nuevo.com/landing
+    asserts:
+      - failedTemplate:
+          errorPattern: "either host or target, not both"
+
+  - it: fails when target is not an absolute url
+    set:
+      services:
+        backend:
+          image:
+            repository: myregistry/backend
+            tag: v1.0.0
+          port: 8080
+          routes:
+            - host: viejo.com
+              redirect:
+                target: nuevo.com/landing
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be an absolute http\\(s\\) URL"

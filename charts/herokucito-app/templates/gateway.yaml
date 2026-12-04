@@ -1,15 +1,11 @@
 {{- /*
 Gateway API: one ListenerSet + one HTTPRoute per host, attached to the shared
-platform Gateway. Enabled by the platform via platform.gateway.enabled.
-
-It coexists with the Ingress in ingress.yaml and reuses the same TLS secret
-(the one cert-manager maintains from the Ingress), so both can serve traffic
-while DNS is being moved.
+platform Gateway (platform.gateway.parentRef overrides which one). cert-manager
+issues each host's TLS secret from the ListenerSet annotations.
 */ -}}
 {{- $root := . -}}
 {{- $appName := include "herokucito-app.fullname" . -}}
 {{- $gateway := (include "herokucito-app.platform" . | fromYaml).gateway | default dict -}}
-{{- if $gateway.enabled }}
 {{- $parentRef := $gateway.parentRef | default (dict "name" "public" "namespace" "agentgateway-system") -}}
 {{- /* Build a map of host -> list of {path, serviceName, pathType, redirect} */ -}}
 {{- $hostRoutes := dict -}}
@@ -19,18 +15,7 @@ while DNS is being moved.
 {{- $path := $route.path | default "/" }}
 {{- $redirect := dict }}
 {{- if $route.redirect }}
-{{- $ctx := printf "services.%s.routes" $serviceName }}
-{{- $_ := include "herokucito-app.redirect" (dict "root" $root "redirect" $route.redirect "ctx" $ctx) }}
-{{- if $route.redirect.host }}
-{{- $redirect = dict "scheme" "https" "hostname" (include "herokucito-app.substituteVars" (dict "root" $root "value" $route.redirect.host)) }}
-{{- else }}
-{{- $u := urlParse (include "herokucito-app.substituteVars" (dict "root" $root "value" $route.redirect.target)) }}
-{{- $hostPort := splitList ":" $u.host }}
-{{- $redirect = dict "scheme" $u.scheme "hostname" (first $hostPort) "fullPath" ($u.path | default "/") }}
-{{- if gt (len $hostPort) 1 }}
-{{- $_ := set $redirect "port" (last $hostPort | atoi) }}
-{{- end }}
-{{- end }}
+{{- $redirect = include "herokucito-app.redirect" (dict "root" $root "redirect" $route.redirect "ctx" (printf "services.%s.routes" $serviceName)) | fromYaml }}
 {{- end }}
 {{- $routeEntry := dict "path" $path "serviceName" $serviceName "pathType" ($route.pathType | default "Prefix") "redirect" $redirect }}
 {{- if hasKey $hostRoutes $host }}
@@ -51,6 +36,9 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "herokucito-app.labels" $root | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    acme.cert-manager.io/http01-parentreffallback: "true"
 spec:
   parentRef:
     {{- toYaml $parentRef | nindent 4 }}
@@ -62,7 +50,6 @@ spec:
       tls:
         mode: Terminate
         certificateRefs:
-          # Same secret as the Ingress in ingress.yaml
           - name: {{ $baseName }}-tls
       allowedRoutes:
         namespaces:
@@ -92,22 +79,11 @@ spec:
       filters:
         - type: RequestRedirect
           requestRedirect:
-            scheme: {{ .scheme }}
-            hostname: {{ .hostname | quote }}
-            {{- with .port }}
-            port: {{ . }}
-            {{- end }}
-            {{- with .fullPath }}
-            path:
-              type: ReplaceFullPath
-              replaceFullPath: {{ . | quote }}
-            {{- end }}
-            statusCode: 302
+            {{- toYaml . | nindent 12 }}
       {{- else }}
       backendRefs:
         - name: {{ $appName }}-{{ .serviceName }}
           port: 80
       {{- end }}
     {{- end }}
-{{- end }}
 {{- end }}

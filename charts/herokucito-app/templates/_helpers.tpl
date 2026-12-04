@@ -241,25 +241,33 @@ Usage: {{ include "herokucito-app.substituteVars" (dict "root" . "value" "myvalu
 {{- end }}
 
 {{/*
-Redirect URL for a route, as used by nginx's temporal-redirect annotation.
+Gateway API RequestRedirect fields for a route, as YAML.
 - redirect.host:   only swap the host (https), keep the original path and query
 - redirect.target: send everything to that exact URL (original path is dropped)
-Usage: include "herokucito-app.redirect" (dict "root" $ "redirect" $route.redirect "ctx" "services.x.routes")
+Usage: include "herokucito-app.redirect" (dict "root" $ "redirect" $route.redirect "ctx" "services.x.routes") | fromYaml
 */}}
 {{- define "herokucito-app.redirect" -}}
 {{- $r := .redirect -}}
+{{- $out := dict "statusCode" 302 -}}
 {{- if and $r.host $r.target -}}
 {{- fail (printf "%s: redirect takes either host or target, not both" .ctx) -}}
 {{- else if $r.host -}}
-https://{{ include "herokucito-app.substituteVars" (dict "root" .root "value" $r.host) }}$request_uri
+{{- $_ := set $out "scheme" "https" -}}
+{{- $_ := set $out "hostname" (include "herokucito-app.substituteVars" (dict "root" .root "value" $r.host)) -}}
 {{- else if $r.target -}}
-{{- $target := include "herokucito-app.substituteVars" (dict "root" .root "value" $r.target) -}}
-{{- $u := urlParse $target -}}
+{{- $u := urlParse (include "herokucito-app.substituteVars" (dict "root" .root "value" $r.target)) -}}
 {{- if not (and (has $u.scheme (list "http" "https")) $u.host) -}}
 {{- fail (printf "%s: redirect.target must be an absolute http(s) URL, got %q" .ctx $r.target) -}}
 {{- end -}}
-{{- $target -}}
+{{- $hostPort := splitList ":" $u.host -}}
+{{- $_ := set $out "scheme" $u.scheme -}}
+{{- $_ := set $out "hostname" (first $hostPort) -}}
+{{- if gt (len $hostPort) 1 -}}
+{{- $_ := set $out "port" (last $hostPort | atoi) -}}
+{{- end -}}
+{{- $_ := set $out "path" (dict "type" "ReplaceFullPath" "replaceFullPath" ($u.path | default "/")) -}}
 {{- else -}}
 {{- fail (printf "%s: redirect needs either host or target" .ctx) -}}
 {{- end -}}
+{{- toYaml $out -}}
 {{- end -}}
