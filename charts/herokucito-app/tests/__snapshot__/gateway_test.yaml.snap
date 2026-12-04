@@ -1,0 +1,53 @@
+renders a ListenerSet and an HTTPRoute per host:
+  1: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: ListenerSet
+    metadata:
+      labels:
+        app.kubernetes.io/instance: RELEASE-NAME
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/part-of: herokucito-app
+        helm.sh/chart: herokucito-app-0.5.0
+      name: RELEASE-NAME-myapp-example-com
+    spec:
+      listeners:
+        - allowedRoutes:
+            namespaces:
+              from: Same
+          hostname: myapp.example.com
+          name: https
+          port: 443
+          protocol: HTTPS
+          tls:
+            certificateRefs:
+              - name: RELEASE-NAME-myapp-example-com-tls
+            mode: Terminate
+      parentRef:
+        name: public
+        namespace: agentgateway-system
+  2: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: RELEASE-NAME
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/part-of: herokucito-app
+        helm.sh/chart: herokucito-app-0.5.0
+      name: RELEASE-NAME-myapp-example-com
+    spec:
+      hostnames:
+        - myapp.example.com
+      parentRefs:
+        - group: gateway.networking.k8s.io
+          kind: ListenerSet
+          name: RELEASE-NAME-myapp-example-com
+          sectionName: https
+      rules:
+        - backendRefs:
+            - name: RELEASE-NAME-backend
+              port: 80
+          matches:
+            - path:
+                type: PathPrefix
+                value: /api

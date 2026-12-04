@@ -1,0 +1,113 @@
+{{- /*
+Gateway API: one ListenerSet + one HTTPRoute per host, attached to the shared
+platform Gateway. Enabled by the platform via platform.gateway.enabled.
+
+It coexists with the Ingress in ingress.yaml and reuses the same TLS secret
+(the one cert-manager maintains from the Ingress), so both can serve traffic
+while DNS is being moved.
+*/ -}}
+{{- $root := . -}}
+{{- $appName := include "herokucito-app.fullname" . -}}
+{{- $gateway := (include "herokucito-app.platform" . | fromYaml).gateway | default dict -}}
+{{- if $gateway.enabled }}
+{{- $parentRef := $gateway.parentRef | default (dict "name" "public" "namespace" "agentgateway-system") -}}
+{{- /* Build a map of host -> list of {path, serviceName, pathType, redirect} */ -}}
+{{- $hostRoutes := dict -}}
+{{- range $serviceName, $service := .Values.services }}
+{{- range $route := $service.routes }}
+{{- $host := include "herokucito-app.substituteVars" (dict "root" $root "value" $route.host) }}
+{{- $path := $route.path | default "/" }}
+{{- $redirect := dict }}
+{{- if $route.redirect }}
+{{- $ctx := printf "services.%s.routes" $serviceName }}
+{{- $_ := include "herokucito-app.redirect" (dict "root" $root "redirect" $route.redirect "ctx" $ctx) }}
+{{- if $route.redirect.host }}
+{{- $redirect = dict "scheme" "https" "hostname" (include "herokucito-app.substituteVars" (dict "root" $root "value" $route.redirect.host)) }}
+{{- else }}
+{{- $u := urlParse (include "herokucito-app.substituteVars" (dict "root" $root "value" $route.redirect.target)) }}
+{{- $hostPort := splitList ":" $u.host }}
+{{- $redirect = dict "scheme" $u.scheme "hostname" (first $hostPort) "fullPath" ($u.path | default "/") }}
+{{- if gt (len $hostPort) 1 }}
+{{- $_ := set $redirect "port" (last $hostPort | atoi) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $routeEntry := dict "path" $path "serviceName" $serviceName "pathType" ($route.pathType | default "Prefix") "redirect" $redirect }}
+{{- if hasKey $hostRoutes $host }}
+{{- $existing := index $hostRoutes $host }}
+{{- $_ := set $hostRoutes $host (append $existing $routeEntry) }}
+{{- else }}
+{{- $_ := set $hostRoutes $host (list $routeEntry) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $host, $routes := $hostRoutes }}
+{{- $name := printf "%s-%s" $appName ($host | replace "." "-") | trunc 63 | trimSuffix "-" }}
+{{- $baseName := printf "%s-%s" $appName ($host | replace "." "-" | trunc 63 | trimSuffix "-") }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "herokucito-app.labels" $root | nindent 4 }}
+spec:
+  parentRef:
+    {{- toYaml $parentRef | nindent 4 }}
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: {{ $host | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          # Same secret as the Ingress in ingress.yaml
+          - name: {{ $baseName }}-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "herokucito-app.labels" $root | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: {{ $name }}
+      sectionName: https
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    {{- range $routes }}
+    - matches:
+        - path:
+            type: {{ eq .pathType "Exact" | ternary "Exact" "PathPrefix" }}
+            value: {{ .path }}
+      {{- with .redirect }}
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: {{ .scheme }}
+            hostname: {{ .hostname | quote }}
+            {{- with .port }}
+            port: {{ . }}
+            {{- end }}
+            {{- with .fullPath }}
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: {{ . | quote }}
+            {{- end }}
+            statusCode: 302
+      {{- else }}
+      backendRefs:
+        - name: {{ $appName }}-{{ .serviceName }}
+          port: 80
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
